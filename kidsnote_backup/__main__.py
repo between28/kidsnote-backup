@@ -227,6 +227,11 @@ def main(argv=None) -> int:
             pass  # 구글 포토는 선택 기능: 연결하지 않았으면 조용히 건너뜀
         else:
             try:
+                if a.command == "share" and not a.auto and not os.path.exists(TOKEN):
+                    # 올릴 게 없어도 직접 실행한 share 는 로그인부터 받아 둔다(자동 실행이 쓸 토큰)
+                    from .gphotos import _session
+                    _session(interactive=True)
+                    log.info("구글 로그인 완료")
                 for path, _ in child_dirs(out):
                     name = child_name(path)
                     n = upload_child(path, name, a.since or cfg.get("share_since"),
