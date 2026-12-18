@@ -134,6 +134,8 @@ def setup_logging(out: str) -> None:
         handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
                         datefmt="%Y-%m-%d %H:%M:%S", handlers=handlers)
+    # 구글 로그인 콜백 요청 줄(인증 코드 포함)이 로그 파일에 남지 않게 한다. 로그인 주소는 화면에 따로 출력됨.
+    logging.getLogger("google_auth_oauthlib").setLevel(logging.WARNING)
 
 
 def main(argv=None) -> int:

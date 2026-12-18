@@ -125,7 +125,12 @@ def remove() -> str:
 
 def _crontab() -> list[str]:
     r = _run(["crontab", "-l"])
-    return r.stdout.splitlines() if r.returncode == 0 else []
+    if r.returncode == 0:
+        return r.stdout.splitlines()
+    if "no crontab" in (r.stderr or "").lower():
+        return []
+    # 읽지 못했는데 빈 것으로 치고 쓰면 사용자의 다른 cron 작업이 지워진다
+    raise SystemExit(f"crontab 을 읽지 못했습니다: {(r.stderr or '').strip()[:400]}")
 
 
 def _write_crontab(lines: list[str]) -> None:

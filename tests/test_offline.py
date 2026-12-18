@@ -175,3 +175,30 @@ def test_caption_counts_emoji_as_two():
     it = {"id": 1, "date_written": "2026-12-17", "content": "😀" * 600}
     c = caption("report", it)
     assert len(c.encode("utf-16-le")) // 2 <= DESC_MAX and c.endswith("…")
+
+
+def test_server_values_cannot_escape_folders(monkeypatch):
+    import subprocess
+    import pytest
+    from kidsnote_backup import client, schedule, sync
+
+    bad = {"id": "../../config", "date_written": "../../x/..", "attached_images": []}
+    with pytest.raises(ValueError):
+        sync.item_id(bad)
+    assert sync.item_date("report", {"id": 1, "date_written": "../../x/.."}).count("-") == 2
+    assert sync.item_date("report", {"id": 1, "date_written": "2026-12-17T09:00"}) == "2026-12-17"
+    assert sync._ext("https://cdn/x/a.exe", "jpg") == "jpg"
+    assert sync._ext("https://cdn/x/a.MOV?sig=1", "mp4") == "mov"
+    assert client._clean("failed https://cdn/a.jpg?Signature=abc&x=1 here") == "failed https://cdn/a.jpg?… here"
+    c = client.KidsnoteClient.__new__(client.KidsnoteClient)
+    with pytest.raises(client.KidsnoteError):
+        c.download("http://cdn/a.jpg", "unused")
+
+    # crontab 을 읽지 못하면 빈 목록으로 덮어쓰지 않고 멈춘다
+    fail = subprocess.CompletedProcess([], 1, "", "permission denied")
+    monkeypatch.setattr(schedule, "_run", lambda *a, **k: fail)
+    with pytest.raises(SystemExit):
+        schedule._crontab()
+    none = subprocess.CompletedProcess([], 1, "", "no crontab for user")
+    monkeypatch.setattr(schedule, "_run", lambda *a, **k: none)
+    assert schedule._crontab() == []

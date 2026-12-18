@@ -28,6 +28,8 @@ LABEL = {"report": "알림장", "album": "앨범"}      # 화면·설명란 표�
 FILE_TAG = {"report": "report", "album": "album"}  # 파일 이름용(영문: Mac·백업 도구와 호환)
 THUMB_SIZE = 480
 _BAD = re.compile(r'[\\/:*?"<>|\r\n\t]+')
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+_EXTS = {"jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "mp4", "mov", "m4v", "3gp"}
 
 
 @dataclass
@@ -43,9 +45,20 @@ def safe_name(s: str) -> str:
 
 def item_date(kind: str, it: dict) -> str:
     """항목의 한국 날짜 YYYY-MM-DD. 알림장은 작성일, 앨범은 등록 시각 기준."""
-    if kind == "report" and str(it.get("date_written") or "")[:10]:
-        return str(it["date_written"])[:10]
+    d = str(it.get("date_written") or "")[:10]
+    if kind == "report" and _DATE.fullmatch(d):  # 서버 값을 파일 이름에 쓰므로 형식을 확인한다
+        return d
     return item_time(it).strftime("%Y-%m-%d")
+
+
+def item_id(it: dict) -> str:
+    """항목 번호. 파일 이름에 쓰이므로 숫자만 허용한다(이상한 값으로 다른 폴더에 쓰는 것을 막음)."""
+    v = it.get("id")
+    if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+        return str(v)
+    if isinstance(v, str) and v.isascii() and v.isdigit():
+        return v
+    raise ValueError(f"알 수 없는 항목 번호: {v!r}")
 
 
 def item_time(it: dict) -> datetime:
@@ -68,12 +81,12 @@ def item_time(it: dict) -> datetime:
 
 def _ext(url: str, default: str) -> str:
     ext = os.path.splitext(urlparse(url).path)[1].lower().lstrip(".")
-    return ext if ext and len(ext) <= 4 else default
+    return ext if ext in _EXTS else default
 
 
 def media_of(kind: str, it: dict) -> list[Media]:
     """항목 하나의 사진·동영상 목록과 저장할 파일 이름. 이름 규칙은 여기 한 곳에서만 정한다."""
-    prefix = f"{item_date(kind, it)}_{FILE_TAG[kind]}-{it['id']}"
+    prefix = f"{item_date(kind, it)}_{FILE_TAG[kind]}-{item_id(it)}"
     out: list[Media] = []
     urls: list[tuple[str, bool]] = []
     for img in it.get("attached_images") or []:
@@ -151,9 +164,14 @@ def sync_child(client: KidsnoteClient, child: Child, out_root: str, folder: str 
     for kind in kinds:
         log.info("[%s] %s 목록 받는 중…", child.name, LABEL[kind])
         for it in client.items(kind, child):
+            try:
+                iid = item_id(it)
+            except ValueError as e:
+                log.warning("  건너뜀: %s", e)
+                continue
             st.items += 1
             it["_kind"] = kind
-            _write_json(os.path.join(items_dir, f"{kind}-{it['id']}.json"), it)
+            _write_json(os.path.join(items_dir, f"{kind}-{iid}.json"), it)
             when = item_time(it)
             for m in media_of(kind, it):
                 dest = os.path.join(photos, m.name)

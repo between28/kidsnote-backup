@@ -22,3 +22,5 @@ thumbs/
 *.mov
 *.part
 *.dl
+
+.runtime/

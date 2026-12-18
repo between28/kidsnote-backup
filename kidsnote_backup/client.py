@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import Iterator
+from urllib.parse import urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -60,7 +62,7 @@ class KidsnoteClient:
                             json={"username": username, "password": password,
                                   "remember_me": True})
         except requests.RequestException as e:
-            raise KidsnoteError(f"키즈노트에 접속하지 못했습니다: {e}") from e
+            raise KidsnoteError(f"키즈노트에 접속하지 못했습니다: {_clean(str(e))}") from e
         if r.status_code in (409, 429):
             raise KidsnoteError("로그인 시도가 많아 잠시 막혔습니다. 몇 분 뒤 다시 해 주세요.")
         if r.status_code >= 400:
@@ -116,6 +118,9 @@ class KidsnoteClient:
                 return
             seen_pages.add(str(nxt))
             if str(nxt).startswith("http"):
+                # 다음 페이지 주소는 같은 키즈노트 서버(https)일 때만 따라간다
+                if urlparse(str(nxt)).scheme != "https" or urlparse(str(nxt)).netloc != urlparse(url).netloc:
+                    raise KidsnoteError(f"예상하지 못한 다음 페이지 주소: {_clean(str(nxt))}")
                 next_url, params = str(nxt), None
             else:
                 next_url, params = url, {**base, "page": nxt}
@@ -124,6 +129,8 @@ class KidsnoteClient:
     def download(self, url: str, dest: str) -> None:
         """임시 파일로 받은 뒤 완료되면 이름을 바꾼다(중간에 끊겨도 깨진 파일이 남지 않음)."""
         tmp = dest + ".part"
+        if urlparse(url).scheme != "https":
+            raise KidsnoteError(f"https 가 아닌 파일 주소라 받지 않음: {_clean(url)}")
         try:
             with self.s.get(url, stream=True, timeout=self.timeout) as r:
                 if r.status_code != 200:
@@ -133,7 +140,7 @@ class KidsnoteClient:
                         f.write(chunk)
             os.replace(tmp, dest)
         except requests.RequestException as e:
-            raise KidsnoteError(f"파일 다운로드 실패: {e}") from e
+            raise KidsnoteError(f"파일 다운로드 실패: {_clean(str(e))}") from e
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
@@ -144,12 +151,17 @@ class KidsnoteClient:
         try:
             r = self.s.get(url, params=params, timeout=self.timeout)
         except requests.RequestException as e:
-            raise KidsnoteError(f"키즈노트에 접속하지 못했습니다: {e}") from e
+            raise KidsnoteError(f"키즈노트에 접속하지 못했습니다: {_clean(str(e))}") from e
         if r.status_code in (401, 403):
             raise KidsnoteError("키즈노트 로그인이 만료되었습니다.")
         if r.status_code != 200:
-            raise KidsnoteError(f"키즈노트 요청 실패 (HTTP {r.status_code}): {url}")
+            raise KidsnoteError(f"키즈노트 요청 실패 (HTTP {r.status_code}): {_clean(url)}")
         try:
             return r.json()
         except ValueError as e:
             raise KidsnoteError("키즈노트 응답을 읽지 못했습니다.") from e
+
+
+def _clean(text: str) -> str:
+    """로그에 남기기 전에 주소의 ?뒤(서명·토큰이 들어갈 수 있음)를 지운다."""
+    return re.sub(r"\?[^\s'\"]*", "?…", text)
